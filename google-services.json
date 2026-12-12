@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "115341587611",
+    "firebase_url": "https://chatist-4a87d-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "chatist-4a87d",
+    "storage_bucket": "chatist-4a87d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:115341587611:android:9323806a163483828e423e",
+        "android_client_info": {
+          "package_name": "alam.chat.in"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBxmwemop0dcEisNLlxTv9NVivmjT9DQuo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
