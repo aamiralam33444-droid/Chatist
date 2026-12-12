@@ -1,0 +1,112 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup
+          sudo rm -rf /opt/hostedtoolcache/CodeQL /usr/local/share/powershell
+          sudo docker image prune --all --force || true
+          df -h /
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Fixed keystore lagao
+        run: |
+          if [ ! -f debug.keystore ]; then
+            echo "debug.keystore nahi mila. Pehle Create Keystore workflow chalao."
+            exit 1
+          fi
+          mkdir -p ~/.android
+          cp debug.keystore ~/.android/debug.keystore
+
+      - name: Firebase options banao
+        run: |
+          if [ ! -f google-services.json ]; then
+            echo "google-services.json repo ke root mein nahi hai"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          d = json.load(open('google-services.json'))
+          p = d['project_info']
+          c = d['client'][0]
+          opts = {
+              'apiKey': c['api_key'][0]['current_key'],
+              'appId': c['client_info']['mobilesdk_app_id'],
+              'messagingSenderId': p['project_number'],
+              'projectId': p['project_id'],
+              'storageBucket': p['storage_bucket'],
+          }
+          print('apiKey length:', len(opts['apiKey']), 'starts:', opts['apiKey'][:6])
+          body = ''.join("    %s: '%s',\n" % (k, v) for k, v in opts.items())
+          open('lib/firebase_options.dart', 'w').write(
+              "import 'package:firebase_core/firebase_core.dart';\n\n"
+              "class DefaultFirebaseOptions {\n"
+              "  static const FirebaseOptions android = FirebaseOptions(\n"
+              + body + "  );\n}\n")
+          PY
+
+      - name: Android project banao
+        run: |
+          flutter create --platforms=android --org alam.chat --project-name chatapp .
+          rm -rf test
+          sed -i '/applicationId/s/alam\.chat\.chatapp/alam.chat.in/' android/app/build.gradle.kts || true
+          sed -i '/applicationId/s/alam\.chat\.chatapp/alam.chat.in/' android/app/build.gradle || true
+          sed -i 's/android:label="[^"]*"/android:label="Chatist"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>\n    <uses-permission android:name="android.permission.VIBRATE"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/' android/app/build.gradle.kts || true
+          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 23/' android/app/build.gradle || true
+          sed -i 's/defaultConfig {/compileSdk = 36\n    defaultConfig {/' android/app/build.gradle.kts || true
+          sed -i 's/defaultConfig {/compileSdkVersion 36\n    defaultConfig {/' android/app/build.gradle || true
+          echo "---- final Sdk lines ----"
+          grep -n "Sdk" android/app/build.gradle* || true
+          python3 - <<'PY'
+          import os
+          kt = "\nsubprojects {\n    plugins.withId(\"com.android.library\") {\n        val android = project.extensions.getByName(\"android\")\n        try {\n            android.javaClass.getMethod(\"setCompileSdkVersion\", Int::class.java).invoke(android, 36)\n        } catch (e: Exception) {\n            try {\n                android.javaClass.getMethod(\"setCompileSdk\", Integer::class.java).invoke(android, Integer.valueOf(36))\n            } catch (e2: Exception) {}\n        }\n    }\n    plugins.withId(\"com.android.application\") {\n        val android = project.extensions.getByName(\"android\")\n        try {\n            android.javaClass.getMethod(\"setCompileSdkVersion\", Int::class.java).invoke(android, 36)\n        } catch (e: Exception) {\n            try {\n                android.javaClass.getMethod(\"setCompileSdk\", Integer::class.java).invoke(android, Integer.valueOf(36))\n            } catch (e2: Exception) {}\n        }\n    }\n}\n"
+          groovy = "\nsubprojects {\n    plugins.withId('com.android.library') {\n        android {\n            compileSdkVersion 36\n        }\n    }\n    plugins.withId('com.android.application') {\n        android {\n            compileSdkVersion 36\n        }\n    }\n}\n"
+          if os.path.exists('android/build.gradle.kts'):
+              open('android/build.gradle.kts', 'a').write(kt)
+              print('root build.gradle.kts mein override jod diya')
+          if os.path.exists('android/build.gradle'):
+              open('android/build.gradle', 'a').write(groovy)
+              print('root build.gradle mein override jod diya')
+          PY
+
+      - name: Get packages
+        run: |
+          rm -f pubspec.lock
+          flutter pub get
+
+      - name: Patch all plugins compileSdk
+        run: |
+          find "$HOME/.pub-cache/hosted/pub.dev" -path "*/android/build.gradle" -not -path "*/example/*" | while read F; do
+            sed -i -E "s/compileSdkVersion[ =]+[0-9]+/compileSdkVersion 36/; s/compileSdk[ =]+[0-9]+/compileSdk 36/; s/safeExtGet\('compileSdkVersion', *[0-9]+\)/36/" "$F"
+          done
+          find "$HOME/.pub-cache/hosted/pub.dev" -path "*/android/build.gradle.kts" -not -path "*/example/*" | while read F; do
+            sed -i -E "s/compileSdk(Version)?[ =]+[0-9]+/compileSdk = 36/" "$F"
+          done
+          echo "---- plugin compileSdk lines ----"
+          find "$HOME/.pub-cache/hosted/pub.dev" -path "*/android/build.gradle*" -not -path "*/example/*" -exec grep -Hn "compileSdk" {} +
+
+      - run: flutter build apk --debug --target-platform android-arm64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chat-app-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
